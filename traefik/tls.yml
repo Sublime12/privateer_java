@@ -1,0 +1,11 @@
+ tls:
+  certificates:
+    - certFile: "/certs/privateer.localhost.pem"
+      keyFile: "/certs/privateer.localhost-key.pem"
+      stores:
+        - default
+ stores:
+  default:
+    defaultCertificate:
+      certFile: /certs/privateer.localhost.pem
+      keyFile: /certs/privateer.localhost-key.pem

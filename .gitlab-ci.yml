@@ -1,0 +1,77 @@
+variables:
+  DOCKER_DRIVER: overlay2
+
+commit-prefix-check:
+  stage: test
+  image: alpine:3.20
+  variables: { GIT_DEPTH: "0" }
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - when: never
+  before_script:
+    - apk add --no-cache git
+    - git fetch --no-tags --prune origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - BASE="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$(git merge-base origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME $CI_COMMIT_SHA)}"
+  script: |
+    ALLOWED='feat|fix|chore|docs|style|refactor|perf|test|build|ci|revert'
+    REGEX="^(${ALLOWED})(\([A-Za-z0-9._/-]+\))?(!)?: .+"
+    echo "Checking commit subjects in $BASE..$CI_COMMIT_SHA"
+    if git log --no-merges --format='%s' "$BASE..$CI_COMMIT_SHA" | grep -Evq "$REGEX"; then
+      echo "Found commits without an allowed prefix."
+      exit 1
+    fi
+    LONG=$(
+      git log --no-merges --format='%h%x00%s' "$BASE..$CI_COMMIT_SHA" \
+      | awk -F '\0' 'length($2) > 72 { print $1, $2 }'
+    )
+    if [ -n "$LONG" ]; then
+      echo "Subjects too long (> 72 chars):"
+      echo "$LONG"
+      exit 1
+    fi
+    echo "All commit messages match."
+
+frontend-job:
+  stage: test
+  image: node:22
+  rules:
+  before_script:
+    - apt-get update && apt-get install -y make
+    - npm ci --prefix src/frontend
+  script:
+    - npm --prefix src/frontend run format:check
+    - npm --prefix src/frontend run test
+
+api-job:
+  stage: test
+  image: python:3.12-slim
+  rules:
+  coverage: '/TOTAL.*? (100(?:\.0+)?\%|[1-9]?\d(?:\.\d+)?\%)$/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+  services:
+    - name: postgres:18
+      alias: db-test
+    - name: redis:8.2.2
+      alias: redis
+  variables:
+    POSTGRES_DB: privateer
+    POSTGRES_USER: foo
+    POSTGRES_PASSWORD: bar
+    POSTGRES_URL: postgresql+asyncpg://foo:bar@db-test:5432/privateer
+    REDIS_URL: redis://redis:6379/0
+    PYTHONPATH: "$CI_PROJECT_DIR/src/api"
+
+  before_script:
+    - apt-get update
+    - python -m venv .venv && . .venv/bin/activate
+    - pip install --upgrade pip
+    - pip install -r src/api/requirements.txt
+
+  script:
+    - ruff format . --check
+    - ruff check .
+    - pytest -q --cov --cov-report=xml:coverage.xml
